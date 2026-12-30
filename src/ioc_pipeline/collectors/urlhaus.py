@@ -4,6 +4,7 @@ Documentação: https://urlhaus-api.abuse.ch/
 """
 
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +14,7 @@ from .base import CollectorError, RawIoc
 
 API_URL = "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/{limit}/"
 MAX_LIMIT = 1000
+ATTEMPTS = 3
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +24,11 @@ def fetch(auth_key: str, limit: int, client: httpx.Client | None = None) -> list
     if not auth_key:
         raise CollectorError("defina ABUSECH_AUTH_KEY no .env (https://auth.abuse.ch/)")
 
-    # retries cobre falhas de conexão; sem timeout, um feed travado pararia tudo.
-    client = client or httpx.Client(timeout=30, transport=httpx.HTTPTransport(retries=3))
+    # Sem timeout, um feed travado pararia o pipeline inteiro.
+    client = client or httpx.Client(timeout=30)
     try:
         with client:
-            response = client.get(API_URL.format(limit=limit), headers={"Auth-Key": auth_key})
+            response = _get_with_retry(client, API_URL.format(limit=limit), auth_key)
             response.raise_for_status()
             payload = response.json()
     except httpx.HTTPStatusError as exc:
@@ -38,6 +40,19 @@ def fetch(auth_key: str, limit: int, client: httpx.Client | None = None) -> list
     except ValueError as exc:
         raise CollectorError("URLhaus não devolveu um JSON válido") from exc
     return parse(payload)
+
+
+def _get_with_retry(client: httpx.Client, url: str, auth_key: str) -> httpx.Response:
+    """Repete só falhas de rede. Um 401, por exemplo, falharia de novo igual."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return client.get(url, headers={"Auth-Key": auth_key})
+        except httpx.TransportError as exc:
+            if attempt == ATTEMPTS:
+                raise
+            logger.warning("tentativa %d de %d falhou: %s", attempt, ATTEMPTS, exc)
+            time.sleep(attempt)
+    raise AssertionError("inalcançável")
 
 
 def parse(payload: Any) -> list[RawIoc]:

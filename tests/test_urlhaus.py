@@ -52,3 +52,23 @@ def test_bad_responses_become_collector_error(response):
 def test_missing_key():
     with pytest.raises(CollectorError, match="ABUSECH_AUTH_KEY"):
         urlhaus.fetch("", 5)
+
+
+@pytest.mark.parametrize(("failures", "recovers"), [(2, True), (3, False)])
+def test_retries_network_failures(monkeypatch, failures, recovers):
+    monkeypatch.setattr(urlhaus.time, "sleep", lambda seconds: None)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) <= failures:
+            raise httpx.ConnectError("sem conexão")
+        return httpx.Response(200, json=SAMPLE)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    if recovers:
+        assert len(urlhaus.fetch("chave", 5, client)) == 4
+    else:
+        with pytest.raises(CollectorError, match="falha de rede"):
+            urlhaus.fetch("chave", 5, client)
+    assert len(calls) == 3
