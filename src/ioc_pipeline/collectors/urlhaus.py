@@ -1,0 +1,66 @@
+"""Coletor do URLhaus (abuse.ch): URLs usadas para distribuir malware.
+
+Documentação: https://urlhaus-api.abuse.ch/
+"""
+
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+
+from .base import CollectorError, RawIoc
+
+API_URL = "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/{limit}/"
+MAX_LIMIT = 1000
+
+logger = logging.getLogger(__name__)
+
+
+def fetch(auth_key: str, limit: int, client: httpx.Client | None = None) -> list[RawIoc]:
+    """Baixa as URLs mais recentes. `client` permite simular a API nos testes."""
+    if not auth_key:
+        raise CollectorError("defina ABUSECH_AUTH_KEY no .env (https://auth.abuse.ch/)")
+
+    # retries cobre falhas de conexão; sem timeout, um feed travado pararia tudo.
+    client = client or httpx.Client(timeout=30, transport=httpx.HTTPTransport(retries=3))
+    try:
+        with client:
+            response = client.get(API_URL.format(limit=limit), headers={"Auth-Key": auth_key})
+            response.raise_for_status()
+            payload = response.json()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        hint = " (confira ABUSECH_AUTH_KEY)" if status in (401, 403) else ""
+        raise CollectorError(f"URLhaus respondeu HTTP {status}{hint}") from exc
+    except httpx.HTTPError as exc:
+        raise CollectorError(f"falha de rede ao acessar o URLhaus: {exc}") from exc
+    except ValueError as exc:
+        raise CollectorError("URLhaus não devolveu um JSON válido") from exc
+    return parse(payload)
+
+
+def parse(payload: Any) -> list[RawIoc]:
+    """Converte a resposta da API. Um registro ruim é pulado, não derruba o lote."""
+    if not isinstance(payload, dict):
+        raise CollectorError("formato inesperado na resposta do URLhaus")
+    status = payload.get("query_status")
+    if status == "no_results":
+        return []
+    if status != "ok" or not isinstance(payload.get("urls"), list):
+        raise CollectorError(f"URLhaus devolveu query_status={status!r}")
+
+    items = []
+    for entry in payload["urls"]:
+        try:
+            observed_at = datetime.strptime(
+                entry["date_added"].removesuffix(" UTC"), "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=UTC)
+            url = entry["url"]
+            if not isinstance(url, str):
+                raise TypeError("url não é texto")
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            logger.warning("registro do URLhaus ignorado: %r", exc)
+            continue
+        items.append(RawIoc(url, observed_at))
+    return items

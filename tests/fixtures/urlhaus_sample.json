@@ -1,0 +1,10 @@
+{
+  "query_status": "ok",
+  "urls": [
+    {"id": "1", "url": "http://Malware.example.com:80/Payload.exe", "date_added": "2026-01-10 12:00:00 UTC", "threat": "malware_download"},
+    {"id": "2", "url": "http://malware.example.com/Payload.exe", "date_added": "2026-01-09 08:30:00 UTC", "threat": "malware_download"},
+    {"id": "3", "url": "https://files.example.net/a?id=1%27%20OR%201=1", "date_added": "2026-01-10 12:05:00 UTC", "threat": "malware_download"},
+    {"id": "4", "url": "http://192.168.0.10/bin.sh", "date_added": "2026-01-10 12:06:00 UTC", "threat": "malware_download"},
+    {"id": "5", "url": "http://sem-data.example.org/x"}
+  ]
+}
